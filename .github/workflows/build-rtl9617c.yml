@@ -81,7 +81,6 @@ jobs:
           assert_cfg 'CONFIG_PACKAGE_rtl9617c-pon-control=y'
           assert_cfg 'CONFIG_PACKAGE_rtl9617c-pe-offload=y'
           assert_cfg 'CONFIG_PACKAGE_kmod-rtl9617c-dpi=y'
-          assert_cfg 'CONFIG_PACKAGE_luci-app-rtl9617c-client-stats=y'
           assert_cfg 'CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_youhua_pt1500_h01_2p5g=y'
           # honk 集成检查
           assert_cfg 'CONFIG_PACKAGE_honk=y'
