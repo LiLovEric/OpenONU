@@ -141,9 +141,45 @@ jobs:
           
       - name: Compile RTL9617C firmware (Linux 7.4)
         run: |
-          source "$HOME/.cargo/env" 2>/dev/null || true
-          export PATH="$HOME/.cargo/bin:$PATH"
-          env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
+          set -e
+          export CARGO_HOME="${HOME}/.cargo"
+          export RUSTUP_HOME="${HOME}/.rustup"
+          export PATH="${CARGO_HOME}/bin:${PATH}"
+          source "${CARGO_HOME}/env" 2>/dev/null || true
+
+          # 给本机所有已装 toolchain 都加上 musl target（避免 rust-toolchain.toml 切版本后丢失）
+          if command -v rustup >/dev/null 2>&1; then
+            rustup toolchain list || true
+            while read -r tc _; do
+              [ -n "$tc" ] || continue
+              echo "rustup target add aarch64-unknown-linux-musl --toolchain $tc"
+              rustup target add aarch64-unknown-linux-musl --toolchain "$tc" || true
+            done < <(rustup toolchain list | sed 's/ (.*)//')
+            rustup target add aarch64-unknown-linux-musl || true
+            rustup target add aarch64-unknown-linux-musl --toolchain nightly || true
+            echo "=== installed targets ==="
+            rustup target list --installed || true
+          else
+            echo "ERROR: rustup not on PATH"
+            exit 1
+          fi
+
+          # 若 honk 源码在 feeds 里，再进目录触发一次 toolchain 安装
+          if [ -d feeds/daeuniverse/honk/src ]; then
+            ( cd feeds/daeuniverse/honk/src && rustup show && rustup target add aarch64-unknown-linux-musl )
+          fi
+
+          env -u CI -u GITHUB_ACTIONS \
+            CARGO_HOME="$CARGO_HOME" \
+            RUSTUP_HOME="$RUSTUP_HOME" \
+            PATH="$PATH" \
+            make -j"$(nproc)" || \
+          env -u CI -u GITHUB_ACTIONS \
+            CARGO_HOME="$CARGO_HOME" \
+            RUSTUP_HOME="$RUSTUP_HOME" \
+            PATH="$PATH" \
+            make -j1 V=s
+
           df -h
 
       - name: Collect FIT .itb firmware images
