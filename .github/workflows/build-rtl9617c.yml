@@ -73,9 +73,32 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           source "$HOME/.cargo/env"
+
+          HONK_SRC="feeds/daeuniverse/honk/src"
+          if [ ! -d "$HONK_SRC" ]; then
+            echo "ERROR: $HONK_SRC missing (clone step failed?)"
+            exit 1
+          fi
+
+          # 进入源码目录，让 rustup 按 rust-toolchain.toml 安装/切换正确版本
+          cd "$HONK_SRC"
+          rustup show
+          # 给「当前目录锁定的工具链」安装 musl target（关键）
           rustup target add aarch64-unknown-linux-musl
+          # eBPF 子工程若有独立 toolchain，一并处理
+          if [ -f crates/honk-ebpf/rust-toolchain.toml ]; then
+            rustup target add aarch64-unknown-linux-musl --toolchain "$(rustup show active-toolchain | awk '{print $1}')" || true
+            (cd crates/honk-ebpf && rustup show && rustup target add aarch64-unknown-linux-musl) || true
+          fi
+
           rustup toolchain install nightly
+          rustup target add aarch64-unknown-linux-musl --toolchain nightly
           cargo install bpf-linker || true
+
+          echo "=== rustup toolchains ==="
+          rustup toolchain list
+          echo "=== targets (active) ==="
+          rustup target list --installed
           rustc --version
           cargo --version
 
@@ -119,6 +142,7 @@ jobs:
       - name: Compile RTL9617C firmware (Linux 7.4)
         run: |
           source "$HOME/.cargo/env" 2>/dev/null || true
+          export PATH="$HOME/.cargo/bin:$PATH"
           env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
           df -h
 
