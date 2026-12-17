@@ -52,10 +52,32 @@ jobs:
           python3 scripts/patch-feeds.py --strict
           ./scripts/feeds update -i
           ./scripts/feeds install -a
-          # Prevent rust/host bootstrap panic when CI=true on GitHub Actions
           if [ -f feeds/packages/lang/rust/Makefile ]; then
             sed -i 's/download-ci-llvm=true/download-ci-llvm=if-unchanged/g' feeds/packages/lang/rust/Makefile
           fi
+
+          # honk: feed 不含源码，需单独检出到 package 目录
+          HONK_PKG_DIR="feeds/daeuniverse/honk"
+          if [ -d "$HONK_PKG_DIR" ]; then
+            rm -rf "$HONK_PKG_DIR/src"
+            git clone --depth 1 --branch v0.1.0-beta.7 \
+              https://github.com/daeuniverse/honk.git "$HONK_PKG_DIR/src"
+          else
+            echo "ERROR: $HONK_PKG_DIR not found after feeds install"
+            ls -la feeds/daeuniverse || true
+            exit 1
+          fi
+
+      - name: Install Rust toolchains for honk
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          source "$HOME/.cargo/env"
+          rustup target add aarch64-unknown-linux-musl
+          rustup toolchain install nightly
+          cargo install bpf-linker || true
+          rustc --version
+          cargo --version
 
       - name: Configure RTL9617C PT1500-H01 only (Linux 7.4 FIT .itb)
         run: |
@@ -93,7 +115,7 @@ jobs:
         run: |
           make download -j8 || make download -j1 V=s
           find dl -size -1024c -exec ls -l {} \;
-
+          
       - name: Compile RTL9617C firmware (Linux 7.4)
         run: |
           env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
