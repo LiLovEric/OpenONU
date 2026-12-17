@@ -29,7 +29,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Install build dependencies (OpenWrt + Clang/LLVM/LLD + BTF + Rust musl)
+      - name: Install build dependencies (OpenWrt + Clang/LLVM/LLD + BTF)
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -42,9 +42,6 @@ jobs:
           ld.lld --version
           llvm-objcopy --version
           pahole --version || true
-          if command -v rustup >/dev/null 2>&1; then
-            rustup target add aarch64-unknown-linux-musl
-          fi
 
       - name: Update, patch, and install feeds
         run: |
@@ -52,55 +49,10 @@ jobs:
           python3 scripts/patch-feeds.py --strict
           ./scripts/feeds update -i
           ./scripts/feeds install -a
+          # Prevent rust/host bootstrap panic when CI=true on GitHub Actions
           if [ -f feeds/packages/lang/rust/Makefile ]; then
             sed -i 's/download-ci-llvm=true/download-ci-llvm=if-unchanged/g' feeds/packages/lang/rust/Makefile
           fi
-
-          # honk: feed 不含源码，需单独检出到 package 目录
-          HONK_PKG_DIR="feeds/daeuniverse/honk"
-          if [ -d "$HONK_PKG_DIR" ]; then
-            rm -rf "$HONK_PKG_DIR/src"
-            git clone --depth 1 --branch v0.1.0-beta.7 \
-              https://github.com/daeuniverse/honk.git "$HONK_PKG_DIR/src"
-          else
-            echo "ERROR: $HONK_PKG_DIR not found after feeds install"
-            ls -la feeds/daeuniverse || true
-            exit 1
-          fi
-
-      - name: Install Rust toolchains for honk
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          source "$HOME/.cargo/env"
-
-          HONK_SRC="feeds/daeuniverse/honk/src"
-          if [ ! -d "$HONK_SRC" ]; then
-            echo "ERROR: $HONK_SRC missing (clone step failed?)"
-            exit 1
-          fi
-
-          # 进入源码目录，让 rustup 按 rust-toolchain.toml 安装/切换正确版本
-          cd "$HONK_SRC"
-          rustup show
-          # 给「当前目录锁定的工具链」安装 musl target（关键）
-          rustup target add aarch64-unknown-linux-musl
-          # eBPF 子工程若有独立 toolchain，一并处理
-          if [ -f crates/honk-ebpf/rust-toolchain.toml ]; then
-            rustup target add aarch64-unknown-linux-musl --toolchain "$(rustup show active-toolchain | awk '{print $1}')" || true
-            (cd crates/honk-ebpf && rustup show && rustup target add aarch64-unknown-linux-musl) || true
-          fi
-
-          rustup toolchain install nightly
-          rustup target add aarch64-unknown-linux-musl --toolchain nightly
-          cargo install bpf-linker || true
-
-          echo "=== rustup toolchains ==="
-          rustup toolchain list
-          echo "=== targets (active) ==="
-          rustup target list --installed
-          rustc --version
-          cargo --version
 
       - name: Configure RTL9617C PT1500-H01 only (Linux 7.4 FIT .itb)
         run: |
@@ -124,62 +76,23 @@ jobs:
           assert_cfg 'CONFIG_PACKAGE_rtl9617c-pon-control=y'
           assert_cfg 'CONFIG_PACKAGE_rtl9617c-pe-offload=y'
           assert_cfg 'CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y'
-          assert_cfg 'CONFIG_PACKAGE_honk=y'
-          assert_cfg 'CONFIG_PACKAGE_luci-app-honk=y'
+          assert_cfg 'CONFIG_PACKAGE_honk-bin=y'
           assert_cfg 'CONFIG_PACKAGE_kmod-tcp-bbr=y'
           assert_cfg 'CONFIG_PACKAGE_luci-theme-openonu=y'
 
-          echo "=== Verified enabled device profile ==="
+          echo "=== Verified device profile ==="
           grep -E 'CONFIG_TARGET.*youhua_pt1500_h01' .config || true
-          echo "=== Verified key options ==="
-          grep -E '^(CONFIG_LINUX_7_4|CONFIG_BPF_TOOLCHAIN|CONFIG_KERNEL_DEBUG_INFO_BTF|CONFIG_PACKAGE_rtl9617c-|CONFIG_PACKAGE_honk=|CONFIG_PACKAGE_luci-app-honk=|CONFIG_PACKAGE_luci-app-rtl9617c-qos)' .config || true
-          
+          echo "=== Verified key packages ==="
+          grep -E '^(CONFIG_LINUX_7_4|CONFIG_KERNEL_DEBUG_INFO_BTF|CONFIG_PACKAGE_rtl9617c-|CONFIG_PACKAGE_honk|CONFIG_PACKAGE_luci-app-rtl9617c-|CONFIG_PACKAGE_luci-theme-openonu=)' .config || true
+
       - name: Download source packages
         run: |
           make download -j8 || make download -j1 V=s
           find dl -size -1024c -exec ls -l {} \;
-          
+
       - name: Compile RTL9617C firmware (Linux 7.4)
         run: |
-          set -e
-          export CARGO_HOME="${HOME}/.cargo"
-          export RUSTUP_HOME="${HOME}/.rustup"
-          export PATH="${CARGO_HOME}/bin:${PATH}"
-          source "${CARGO_HOME}/env" 2>/dev/null || true
-
-          # 给本机所有已装 toolchain 都加上 musl target（避免 rust-toolchain.toml 切版本后丢失）
-          if command -v rustup >/dev/null 2>&1; then
-            rustup toolchain list || true
-            while read -r tc _; do
-              [ -n "$tc" ] || continue
-              echo "rustup target add aarch64-unknown-linux-musl --toolchain $tc"
-              rustup target add aarch64-unknown-linux-musl --toolchain "$tc" || true
-            done < <(rustup toolchain list | sed 's/ (.*)//')
-            rustup target add aarch64-unknown-linux-musl || true
-            rustup target add aarch64-unknown-linux-musl --toolchain nightly || true
-            echo "=== installed targets ==="
-            rustup target list --installed || true
-          else
-            echo "ERROR: rustup not on PATH"
-            exit 1
-          fi
-
-          # 若 honk 源码在 feeds 里，再进目录触发一次 toolchain 安装
-          if [ -d feeds/daeuniverse/honk/src ]; then
-            ( cd feeds/daeuniverse/honk/src && rustup show && rustup target add aarch64-unknown-linux-musl )
-          fi
-
-          env -u CI -u GITHUB_ACTIONS \
-            CARGO_HOME="$CARGO_HOME" \
-            RUSTUP_HOME="$RUSTUP_HOME" \
-            PATH="$PATH" \
-            make -j"$(nproc)" || \
-          env -u CI -u GITHUB_ACTIONS \
-            CARGO_HOME="$CARGO_HOME" \
-            RUSTUP_HOME="$RUSTUP_HOME" \
-            PATH="$PATH" \
-            make -j1 V=s
-
+          env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
           df -h
 
       - name: Collect FIT .itb firmware images
@@ -227,13 +140,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="rtl9617c-pt1500-h01-v$(date -u +%Y%m%d)-r${{ github.run_number }}"
-          TITLE="OpenONU PT1500-H01 (Linux 7.4-rc6 FIT .itb) - $(date -u +%Y-%m-%d)"
+          TITLE="OpenONU PT1500-H01 (Linux 7.4 FIT .itb) - $(date -u +%Y-%m-%d)"
           cat << 'NOTES' > release_notes.md
           ### OpenONU RTL9617C PT1500-H01 Firmware Build Summary
-          - **Kernel**: Linux 7.4-rc6
+          - **Kernel**: Linux 7.4
           - **Device**: Youhua PT1500-H01 2.5G (`youhua_pt1500_h01_2p5g`)
           - **Format**: FIT `.itb` (`-squashfs-sysupgrade.itb` / `-initramfs-recovery.itb`)
-          - **Integrated**: honk (compile-time), FullCone NAT, WireGuard, Tailscale, Samba 4, OpenONU Theme
+          - **Integrated**: honk-bin (prebuilt musl full), PON/PE, QoS v2(DPI), BBR, OpenONU Theme, status-temp, IPTV v2
 
           > **Note**: Always back up vendor calibration partitions and verify `cat /tmp/sysinfo/board_name` + `SHA256SUMS.txt` before flashing (`sysupgrade -T <image.itb>`).
           NOTES
