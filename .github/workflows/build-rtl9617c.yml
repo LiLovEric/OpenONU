@@ -118,6 +118,7 @@ jobs:
           
       - name: Compile RTL9617C firmware (Linux 7.4)
         run: |
+          source "$HOME/.cargo/env" 2>/dev/null || true
           env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
           df -h
 
