@@ -1,0 +1,21 @@
+global {
+    wan_interface: auto
+    lan_interface: br-lan
+    log_level: info
+    data_dir: '/etc/honk/data'
+}
+
+dns {
+    upstream {
+        alidns: 'udp://223.5.5.5:53'
+    }
+    routing {
+        request {
+            fallback: alidns
+        }
+    }
+}
+
+routing {
+    fallback: direct
+}
