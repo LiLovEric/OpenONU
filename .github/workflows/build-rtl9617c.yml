@@ -88,6 +88,13 @@ jobs:
 
           make defconfig
 
+          # 静默处理内核 NEW 符号（无终端时必需）
+          make target/linux/prepare || true
+          KDIR=$(ls -d build_dir/target-*/linux-rtl9617c_generic/linux-* 2>/dev/null | head -n1 || true)
+          if [ -n "$KDIR" ] && [ -f "$KDIR/Makefile" ]; then
+            make -C "$KDIR" ARCH=arm64 olddefconfig || true
+          fi
+          
           # Hard assertions before spending build time
           assert_cfg() { grep -q "^$1$" .config || { echo "MISSING CONFIG: $1"; grep "${1%%=*}" .config || true; exit 1; }; }
 
