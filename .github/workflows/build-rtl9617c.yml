@@ -49,10 +49,30 @@ jobs:
           python3 scripts/patch-feeds.py --strict
           ./scripts/feeds update -i
           ./scripts/feeds install -a
+
           # Prevent rust/host bootstrap panic when CI=true on GitHub Actions
           if [ -f feeds/packages/lang/rust/Makefile ]; then
             sed -i 's/download-ci-llvm=true/download-ci-llvm=if-unchanged/g' feeds/packages/lang/rust/Makefile
           fi
+
+          # AdGuard Home Lite：包在仓库 src/ 下，链到 package 以便被选中
+          if [ -d feeds/aghlite/src/luci-app-adguardhome-lite ]; then
+            mkdir -p package/feeds/aghlite
+            rm -rf package/feeds/aghlite/luci-app-adguardhome-lite
+            ln -sfn ../../../feeds/aghlite/src/luci-app-adguardhome-lite \
+              package/feeds/aghlite/luci-app-adguardhome-lite
+            echo "Linked luci-app-adguardhome-lite from feeds/aghlite/src"
+          else
+            echo "WARNING: feeds/aghlite/src/luci-app-adguardhome-lite not found"
+            ls -la feeds/aghlite 2>/dev/null || true
+            ls -la feeds/aghlite/src 2>/dev/null || true
+          fi
+
+          # 可选排查：确认 OpenClash / Vantage 已进入 feeds
+          echo "=== OpenClash feed ==="
+          find feeds/openclash -maxdepth 3 -type d -name 'luci-app-openclash' 2>/dev/null || true
+          echo "=== Vantage feed ==="
+          ls feeds/vantage 2>/dev/null || true
 
       - name: Configure RTL9617C PT1500-H01 only (Linux 7.4 FIT .itb)
         run: |
@@ -70,20 +90,33 @@ jobs:
 
           # Hard assertions before spending build time
           assert_cfg() { grep -q "^$1$" .config || { echo "MISSING CONFIG: $1"; grep "${1%%=*}" .config || true; exit 1; }; }
+
           assert_cfg 'CONFIG_TARGET_rtl9617c_generic=y'
           assert_cfg 'CONFIG_LINUX_7_4=y'
           assert_cfg 'CONFIG_TARGET_rtl9617c_generic_DEVICE_youhua_pt1500_h01_2p5g=y'
+
           assert_cfg 'CONFIG_PACKAGE_rtl9617c-pon-control=y'
           assert_cfg 'CONFIG_PACKAGE_rtl9617c-pe-offload=y'
           assert_cfg 'CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y'
-          assert_cfg 'CONFIG_PACKAGE_honk-bin=y'
           assert_cfg 'CONFIG_PACKAGE_kmod-tcp-bbr=y'
-          assert_cfg 'CONFIG_PACKAGE_luci-theme-openonu=y'
+
+          # 插件 / 主题
+          assert_cfg 'CONFIG_PACKAGE_luci-app-openclash=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-adguardhome-lite=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-theme-vantage=y'
+
+          # 为以后 honk 预留的 BTF / 依赖
+          assert_cfg 'CONFIG_KERNEL_DEBUG_INFO_BTF=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-sched-bpf=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-veth=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-nft-queue=y'
+          assert_cfg 'CONFIG_PACKAGE_v2ray-geoip=y'
+          assert_cfg 'CONFIG_PACKAGE_v2ray-geosite=y'
 
           echo "=== Verified device profile ==="
           grep -E 'CONFIG_TARGET.*youhua_pt1500_h01' .config || true
           echo "=== Verified key packages ==="
-          grep -E '^(CONFIG_LINUX_7_4|CONFIG_KERNEL_DEBUG_INFO_BTF|CONFIG_PACKAGE_rtl9617c-|CONFIG_PACKAGE_honk|CONFIG_PACKAGE_luci-app-rtl9617c-|CONFIG_PACKAGE_luci-theme-openonu=)' .config || true
+          grep -E '^(CONFIG_LINUX_7_4|CONFIG_KERNEL_DEBUG_INFO_BTF|CONFIG_PACKAGE_luci-app-openclash=|CONFIG_PACKAGE_luci-app-adguardhome-lite=|CONFIG_PACKAGE_luci-theme-vantage=|CONFIG_PACKAGE_rtl9617c-|CONFIG_PACKAGE_kmod-sched-bpf=)' .config || true
 
       - name: Download source packages
         run: |
@@ -146,7 +179,8 @@ jobs:
           - **Kernel**: Linux 7.4
           - **Device**: Youhua PT1500-H01 2.5G (`youhua_pt1500_h01_2p5g`)
           - **Format**: FIT `.itb` (`-squashfs-sysupgrade.itb` / `-initramfs-recovery.itb`)
-          - **Integrated**: honk-bin (prebuilt musl full), PON/PE, QoS v2(DPI), BBR, OpenONU Theme, status-temp, IPTV v2
+          - **Integrated**: OpenClash, AdGuard Home Lite, luci-theme-vantage, PON/PE, QoS v2(DPI), BBR
+          - **Prepared for future honk**: Kernel BTF + kmod-sched-bpf/veth/nft-queue + geoip/geosite (honk binary not included)
 
           > **Note**: Always back up vendor calibration partitions and verify `cat /tmp/sysinfo/board_name` + `SHA256SUMS.txt` before flashing (`sysupgrade -T <image.itb>`).
           NOTES
